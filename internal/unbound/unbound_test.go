@@ -2,31 +2,54 @@ package unbound
 
 import (
 	"context"
+	"errors"
+	"testing"
+	"time"
+
 	"github.com/codingconcepts/env"
 	unboundlib "github.com/guillomep/go-unbound"
 	"github.com/stretchr/testify/assert"
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/plan"
-	"testing"
 )
 
 // Compile time check for interface conformance
 var _ unboundlib.Client = &mockClient{}
 
 type mockClient struct {
-	records []unboundlib.RR
+	records  []unboundlib.RR
+	readErr  error
+	writeErr error
+	calls    []string
+	contexts []context.Context
 }
 
-func (m *mockClient) LocalData() []unboundlib.RR {
-	return m.records
+func (m *mockClient) LocalData() []unboundlib.RR { return m.records }
+func (m *mockClient) LocalDataContext(ctx context.Context) ([]unboundlib.RR, error) {
+	m.contexts = append(m.contexts, ctx)
+	return m.records, m.readErr
 }
-
 func (m *mockClient) AddLocalData(rr unboundlib.RR) error {
+	return m.AddLocalDataContext(context.Background(), rr)
+}
+func (m *mockClient) AddLocalDataContext(ctx context.Context, rr unboundlib.RR) error {
+	m.calls = append(m.calls, "add:"+rr.Name)
+	m.contexts = append(m.contexts, ctx)
+	if m.writeErr != nil {
+		return m.writeErr
+	}
 	m.records = append(m.records, rr)
 	return nil
 }
-
 func (m *mockClient) RemoveLocalData(rr unboundlib.RR) error {
+	return m.RemoveLocalDataContext(context.Background(), rr)
+}
+func (m *mockClient) RemoveLocalDataContext(ctx context.Context, rr unboundlib.RR) error {
+	m.calls = append(m.calls, "remove:"+rr.Name)
+	m.contexts = append(m.contexts, ctx)
+	if m.writeErr != nil {
+		return m.writeErr
+	}
 	for i, r := range m.records {
 		if r == rr {
 			m.records = append(m.records[:i], m.records[i+1:]...)
@@ -166,6 +189,59 @@ func TestRecords(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestRecordsBackendError(t *testing.T) {
+	backendErr := errors.New("TLS failure")
+	p := &UnboundProvider{client: &mockClient{records: []unboundlib.RR{{Name: "partial"}}, readErr: backendErr}, domainFilter: endpoint.NewDomainFilter(nil), timeout: time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	got, err := p.Records(ctx)
+	assert.ErrorIs(t, err, backendErr)
+	assert.Nil(t, got)
+}
+
+func TestApplyChangesStopsAndPropagatesContext(t *testing.T) {
+	backendErr := errors.New("backend failure")
+	m := &mockClient{writeErr: backendErr}
+	p := &UnboundProvider{client: m, timeout: time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	changes := &plan.Changes{Create: []*endpoint.Endpoint{
+		endpoint.NewEndpoint("first.test", "A", "192.0.2.1"),
+		endpoint.NewEndpoint("second.test", "A", "192.0.2.2"),
+	}}
+	err := p.ApplyChanges(ctx, changes)
+	assert.ErrorIs(t, err, backendErr)
+	assert.Equal(t, []string{"add:first.test"}, m.calls)
+	assert.Same(t, ctx, m.contexts[0])
+}
+
+func TestOperationContextBoundedAndCallerDeadline(t *testing.T) {
+	p := &UnboundProvider{timeout: 30 * time.Millisecond}
+	parent, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	ctx, done := p.operationContext(parent)
+	defer done()
+	deadline, ok := ctx.Deadline()
+	parentDeadline, _ := parent.Deadline()
+	assert.True(t, ok)
+	assert.True(t, deadline.Before(parentDeadline))
+
+	short, stop := context.WithTimeout(context.Background(), time.Millisecond)
+	defer stop()
+	ctx, done = p.operationContext(short)
+	defer done()
+	got, _ := ctx.Deadline()
+	want, _ := short.Deadline()
+	assert.Equal(t, want, got)
+}
+
+func TestDurationEnvironmentParsing(t *testing.T) {
+	t.Setenv("UNBOUND_TIMEOUT", "250ms")
+	config := Configuration{}
+	assert.NoError(t, env.Set(&config))
+	assert.Equal(t, Duration(250*time.Millisecond), config.Timeout)
 }
 
 func TestApplyChange(t *testing.T) {

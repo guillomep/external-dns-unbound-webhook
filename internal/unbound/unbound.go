@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/external-dns/plan"
 	"sigs.k8s.io/external-dns/provider"
 	"strings"
+	"time"
 )
 
 const (
@@ -24,6 +25,19 @@ type UnboundProvider struct {
 	domainFilter *endpoint.DomainFilter
 	dryRun       bool
 	defaultTTL   int
+	timeout      time.Duration
+}
+
+// Duration parses a time.Duration from an environment variable.
+type Duration time.Duration
+
+func (d *Duration) Set(value string) error {
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return err
+	}
+	*d = Duration(parsed)
+	return nil
 }
 
 type UnboundChange struct {
@@ -39,6 +53,7 @@ type Configuration struct {
 	CertPemPath          string   `env:"UNBOUND_CERT_PEM_PATH" default:""`
 	DryRun               bool     `env:"DRY_RUN" default:"false"`
 	DefaultTTL           int      `env:"DEFAULT_TTL" default:"300"`
+	Timeout              Duration `env:"UNBOUND_TIMEOUT" default:"30s"`
 	DomainFilter         []string `env:"DOMAIN_FILTER" default:""`
 	ExcludeDomains       []string `env:"EXCLUDE_DOMAIN_FILTER" default:""`
 	RegexDomainFilter    string   `env:"REGEXP_DOMAIN_FILTER" default:""`
@@ -58,15 +73,21 @@ func NewProvider(config *Configuration) (*UnboundProvider, error) {
 		client:       unboundClient,
 		dryRun:       config.DryRun,
 		defaultTTL:   config.DefaultTTL,
+		timeout:      time.Duration(config.Timeout),
 		domainFilter: GetDomainFilter(*config),
 	}, nil
 }
 
 // Records returns the list of records.
 func (p *UnboundProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, error) {
+	ctx, cancel := p.operationContext(ctx)
+	defer cancel()
 	endpoints := []*endpoint.Endpoint{}
 
-	records := p.client.LocalData()
+	records, err := p.client.LocalDataContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("retrieve local records: %w", err)
+	}
 
 	for _, r := range records {
 		if provider.SupportedRecordType(r.Type) {
@@ -81,7 +102,15 @@ func (p *UnboundProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, er
 	return endpoints, nil
 }
 
-func (p *UnboundProvider) submitChanges(changes []*UnboundChange) error {
+func (p *UnboundProvider) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := p.timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func (p *UnboundProvider) submitChanges(ctx context.Context, changes []*UnboundChange) error {
 	if len(changes) == 0 {
 		log.Infof("All records are already up to date")
 		return nil
@@ -101,12 +130,12 @@ func (p *UnboundProvider) submitChanges(changes []*UnboundChange) error {
 
 		switch change.Action {
 		case actionCreate:
-			if err := p.client.AddLocalData(*change.RR); err != nil {
-				return err
+			if err := p.client.AddLocalDataContext(ctx, *change.RR); err != nil {
+				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, err)
 			}
 		case actionRemove:
-			if err := p.client.RemoveLocalData(*change.RR); err != nil {
-				return err
+			if err := p.client.RemoveLocalDataContext(ctx, *change.RR); err != nil {
+				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, err)
 			}
 		}
 	}
@@ -143,6 +172,8 @@ func (p *UnboundProvider) newUnboundChange(action string, endpoints []*endpoint.
 
 // ApplyChanges applies a given set of changes in a given zone.
 func (p *UnboundProvider) ApplyChanges(ctx context.Context, changes *plan.Changes) error {
+	ctx, cancel := p.operationContext(ctx)
+	defer cancel()
 	combinedChanges := make([]*UnboundChange, 0, len(changes.Create)+len(changes.UpdateNew)+len(changes.Delete))
 
 	combinedChanges = append(combinedChanges, p.newUnboundChange(actionCreate, changes.Create)...)
@@ -150,7 +181,7 @@ func (p *UnboundProvider) ApplyChanges(ctx context.Context, changes *plan.Change
 	combinedChanges = append(combinedChanges, p.newUnboundChange(actionCreate, changes.UpdateNew)...)
 	combinedChanges = append(combinedChanges, p.newUnboundChange(actionRemove, changes.Delete)...)
 
-	return p.submitChanges(combinedChanges)
+	return p.submitChanges(ctx, combinedChanges)
 }
 
 func (p *UnboundProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoint.Endpoint, error) {
