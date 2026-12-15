@@ -210,6 +210,7 @@ func TestRecordsBackendError(t *testing.T) {
 	cancel()
 	got, err := p.Records(ctx)
 	assert.ErrorIs(t, err, backendErr)
+	assert.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, got)
 }
 
@@ -305,6 +306,9 @@ func TestTimeoutConfiguration(t *testing.T) {
 	_, err = NewProvider(&config)
 	assert.Error(t, err)
 	config.Timeout = "-1s"
+	_, err = NewProvider(&config)
+	assert.Error(t, err)
+	config.Timeout = "0"
 	_, err = NewProvider(&config)
 	assert.Error(t, err)
 }

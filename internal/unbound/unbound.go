@@ -62,8 +62,8 @@ func NewProvider(config *Configuration) (*UnboundProvider, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid UNBOUND_TIMEOUT %q: %w", config.Timeout, err)
 		}
-		if parsed < 0 {
-			return nil, fmt.Errorf("UNBOUND_TIMEOUT must not be negative")
+		if parsed <= 0 {
+			return nil, fmt.Errorf("UNBOUND_TIMEOUT must be positive")
 		}
 		timeout = parsed
 	}
@@ -92,7 +92,7 @@ func (p *UnboundProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, er
 
 	records, err := p.client.LocalDataContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("retrieve local records: %w", err)
+		return nil, fmt.Errorf("retrieve local records: %w", withContextError(ctx, err))
 	}
 
 	for _, r := range records {
