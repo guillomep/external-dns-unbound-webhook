@@ -2,6 +2,7 @@ package unbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	unboundlib "github.com/guillomep/go-unbound"
 	log "github.com/sirupsen/logrus"
@@ -18,26 +19,20 @@ const (
 	actionRemove = "REMOVE"
 )
 
+type contextClient interface {
+	LocalDataContext(context.Context) ([]unboundlib.RR, error)
+	AddLocalDataContext(context.Context, unboundlib.RR) error
+	RemoveLocalDataContext(context.Context, unboundlib.RR) error
+}
+
 type UnboundProvider struct {
 	provider.BaseProvider
-	client unboundlib.Client
+	client contextClient
 
 	domainFilter *endpoint.DomainFilter
 	dryRun       bool
 	defaultTTL   int
 	timeout      time.Duration
-}
-
-// Duration parses a time.Duration from an environment variable.
-type Duration time.Duration
-
-func (d *Duration) Set(value string) error {
-	parsed, err := time.ParseDuration(value)
-	if err != nil {
-		return err
-	}
-	*d = Duration(parsed)
-	return nil
 }
 
 type UnboundChange struct {
@@ -53,7 +48,7 @@ type Configuration struct {
 	CertPemPath          string   `env:"UNBOUND_CERT_PEM_PATH" default:""`
 	DryRun               bool     `env:"DRY_RUN" default:"false"`
 	DefaultTTL           int      `env:"DEFAULT_TTL" default:"300"`
-	Timeout              Duration `env:"UNBOUND_TIMEOUT" default:"30s"`
+	Timeout              string   `env:"UNBOUND_TIMEOUT" default:"30s"`
 	DomainFilter         []string `env:"DOMAIN_FILTER" default:""`
 	ExcludeDomains       []string `env:"EXCLUDE_DOMAIN_FILTER" default:""`
 	RegexDomainFilter    string   `env:"REGEXP_DOMAIN_FILTER" default:""`
@@ -61,6 +56,17 @@ type Configuration struct {
 }
 
 func NewProvider(config *Configuration) (*UnboundProvider, error) {
+	timeout := 30 * time.Second
+	if config.Timeout != "" {
+		parsed, err := time.ParseDuration(config.Timeout)
+		if err != nil {
+			return nil, fmt.Errorf("invalid UNBOUND_TIMEOUT %q: %w", config.Timeout, err)
+		}
+		if parsed < 0 {
+			return nil, fmt.Errorf("UNBOUND_TIMEOUT must not be negative")
+		}
+		timeout = parsed
+	}
 	unboundClient, err := unboundlib.NewClient(config.Host,
 		unboundlib.WithServerCertificatesFile(config.CaPemPath),
 		unboundlib.WithControlPrivateKeyFile(config.KeyPemPath),
@@ -73,7 +79,7 @@ func NewProvider(config *Configuration) (*UnboundProvider, error) {
 		client:       unboundClient,
 		dryRun:       config.DryRun,
 		defaultTTL:   config.DefaultTTL,
-		timeout:      time.Duration(config.Timeout),
+		timeout:      timeout,
 		domainFilter: GetDomainFilter(*config),
 	}, nil
 }
@@ -102,6 +108,13 @@ func (p *UnboundProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, er
 	return endpoints, nil
 }
 
+func withContextError(ctx context.Context, err error) error {
+	if contextErr := ctx.Err(); contextErr != nil {
+		return errors.Join(err, contextErr)
+	}
+	return err
+}
+
 func (p *UnboundProvider) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	timeout := p.timeout
 	if timeout <= 0 {
@@ -117,6 +130,9 @@ func (p *UnboundProvider) submitChanges(ctx context.Context, changes []*UnboundC
 	}
 
 	for _, change := range changes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		log.WithFields(log.Fields{
 			"record": change.RR.Name,
 			"type":   change.RR.Type,
@@ -131,11 +147,11 @@ func (p *UnboundProvider) submitChanges(ctx context.Context, changes []*UnboundC
 		switch change.Action {
 		case actionCreate:
 			if err := p.client.AddLocalDataContext(ctx, *change.RR); err != nil {
-				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, err)
+				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, withContextError(ctx, err))
 			}
 		case actionRemove:
 			if err := p.client.RemoveLocalDataContext(ctx, *change.RR); err != nil {
-				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, err)
+				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, withContextError(ctx, err))
 			}
 		}
 	}

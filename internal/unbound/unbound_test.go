@@ -14,12 +14,14 @@ import (
 )
 
 // Compile time check for interface conformance
-var _ unboundlib.Client = &mockClient{}
+var _ contextClient = &mockClient{}
 
 type mockClient struct {
 	records  []unboundlib.RR
 	readErr  error
 	writeErr error
+	block    bool
+	started  chan struct{}
 	calls    []string
 	contexts []context.Context
 }
@@ -27,6 +29,11 @@ type mockClient struct {
 func (m *mockClient) LocalData() []unboundlib.RR { return m.records }
 func (m *mockClient) LocalDataContext(ctx context.Context) ([]unboundlib.RR, error) {
 	m.contexts = append(m.contexts, ctx)
+	if m.block {
+		close(m.started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return m.records, m.readErr
 }
 func (m *mockClient) AddLocalData(rr unboundlib.RR) error {
@@ -35,6 +42,11 @@ func (m *mockClient) AddLocalData(rr unboundlib.RR) error {
 func (m *mockClient) AddLocalDataContext(ctx context.Context, rr unboundlib.RR) error {
 	m.calls = append(m.calls, "add:"+rr.Name)
 	m.contexts = append(m.contexts, ctx)
+	if m.block {
+		close(m.started)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if m.writeErr != nil {
 		return m.writeErr
 	}
@@ -201,6 +213,40 @@ func TestRecordsBackendError(t *testing.T) {
 	assert.Nil(t, got)
 }
 
+func TestRecordsCancellation(t *testing.T) {
+	m := &mockClient{block: true, started: make(chan struct{})}
+	p := &UnboundProvider{client: m, timeout: time.Second, domainFilter: endpoint.NewDomainFilter(nil)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { _, err := p.Records(ctx); done <- err }()
+	<-m.started
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
+}
+
+func TestRecordsTimeout(t *testing.T) {
+	m := &mockClient{block: true, started: make(chan struct{})}
+	p := &UnboundProvider{client: m, timeout: 10 * time.Millisecond, domainFilter: endpoint.NewDomainFilter(nil)}
+	_, err := p.Records(context.Background())
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestApplyChangesCancellationStopsLaterWrites(t *testing.T) {
+	m := &mockClient{block: true, started: make(chan struct{})}
+	p := &UnboundProvider{client: m, timeout: time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	changes := &plan.Changes{Create: []*endpoint.Endpoint{
+		endpoint.NewEndpoint("first.test", "A", "192.0.2.1"),
+		endpoint.NewEndpoint("second.test", "A", "192.0.2.2"),
+	}}
+	done := make(chan error, 1)
+	go func() { done <- p.ApplyChanges(ctx, changes) }()
+	<-m.started
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
+	assert.Equal(t, []string{"add:first.test"}, m.calls)
+}
+
 func TestApplyChangesStopsAndPropagatesContext(t *testing.T) {
 	backendErr := errors.New("backend failure")
 	m := &mockClient{writeErr: backendErr}
@@ -214,7 +260,12 @@ func TestApplyChangesStopsAndPropagatesContext(t *testing.T) {
 	err := p.ApplyChanges(ctx, changes)
 	assert.ErrorIs(t, err, backendErr)
 	assert.Equal(t, []string{"add:first.test"}, m.calls)
-	assert.Same(t, ctx, m.contexts[0])
+	assert.NotSame(t, ctx, m.contexts[0])
+	assert.ErrorIs(t, m.contexts[0].Err(), context.Canceled)
+	gotDeadline, gotOK := m.contexts[0].Deadline()
+	wantDeadline, wantOK := ctx.Deadline()
+	assert.True(t, gotOK && wantOK)
+	assert.True(t, gotDeadline.Before(wantDeadline))
 }
 
 func TestOperationContextBoundedAndCallerDeadline(t *testing.T) {
@@ -237,11 +288,25 @@ func TestOperationContextBoundedAndCallerDeadline(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestDurationEnvironmentParsing(t *testing.T) {
-	t.Setenv("UNBOUND_TIMEOUT", "250ms")
+func TestTimeoutConfiguration(t *testing.T) {
+	t.Setenv("UNBOUND_HOST", "testhost")
 	config := Configuration{}
 	assert.NoError(t, env.Set(&config))
-	assert.Equal(t, Duration(250*time.Millisecond), config.Timeout)
+	assert.Equal(t, "30s", config.Timeout)
+
+	t.Setenv("UNBOUND_TIMEOUT", "250ms")
+	assert.NoError(t, env.Set(&config))
+	assert.Equal(t, "250ms", config.Timeout)
+	p, err := NewProvider(&config)
+	assert.NoError(t, err)
+	assert.Equal(t, 250*time.Millisecond, p.timeout)
+
+	config.Timeout = "not-a-duration"
+	_, err = NewProvider(&config)
+	assert.Error(t, err)
+	config.Timeout = "-1s"
+	_, err = NewProvider(&config)
+	assert.Error(t, err)
 }
 
 func TestApplyChange(t *testing.T) {
