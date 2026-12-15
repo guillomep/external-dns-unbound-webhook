@@ -100,9 +100,9 @@ The following environment variables are available:
 | Variable                | Description                                       | Notes                      |
 | ----------------------- | ------------------------------------------------- | -------------------------- |
 | UNBOUND_HOST            | Unbound host (with port) to control               | Mandatory                  |
-| UNBOUND_TIMEOUT         | Maximum duration for each Unbound provider operation | Default: `30s` (Go duration, e.g. `500ms`, `2m`) |
+| UNBOUND_TIMEOUT         | Maximum duration for each Unbound provider operation | Default: `30s` (Go duration, e.g. `500ms`, `2m`); must be non-negative |
 | UNBOUND_CA_PEM_PATH     | Server certificate use by Unbound                 | Default: ``                |
-| UNBOUND_CLIENT_PEM_PATH | Client certificate use to authenticate to Unbound | Default: ``                |
+| UNBOUND_CERT_PEM_PATH  | Client certificate used to authenticate to Unbound | Default: ``                |
 | UNBOUND_KEY_PEM_PATH    | Server certificate use to authenticate to Unbound | Default: ``                |
 | DRY_RUN                 | If set, changes won't be applied                  | Default: `false`           |
 | DEFAULT_TTL             | Default TTL if not specified                      | Default: `7200`            |
