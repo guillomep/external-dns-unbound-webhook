@@ -71,7 +71,7 @@ run:build ## Run the binary on local machine
 
 .PHONY: docker-build
 docker-build: build-linux ## Build the docker image
-	docker build ./ -f localbuild.Dockerfile -t $(IMAGE)
+	docker build ./ -f Dockerfile -t $(IMAGE)
 
 .PHONY: docker-push
 docker-push: ## Push the docker image
