@@ -1,0 +1,45 @@
+version: 2
+project_name: external-dns-unbound-webhook
+
+builds:
+  - main: ./cmd/webhook
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -X 'main.Version={{ .FullCommit }}'
+      - -X 'main.Gitsha={{ .FullCommit }}'
+
+archives:
+  - formats: [binary]
+
+checksum:
+  disable: true
+
+dockers:
+  - id: amd64
+    use: buildx
+    goos: linux
+    goarch: amd64
+    image_templates:
+      - "ghcr.io/guillomep/external-dns-unbound-webhook:{{ .FullCommit }}-amd64"
+    build_flag_templates:
+      - --platform=linux/amd64
+  - id: arm64
+    use: buildx
+    goos: linux
+    goarch: arm64
+    image_templates:
+      - "ghcr.io/guillomep/external-dns-unbound-webhook:{{ .FullCommit }}-arm64"
+    build_flag_templates:
+      - --platform=linux/arm64/v8
+
+docker_manifests:
+  - name_template: "ghcr.io/guillomep/external-dns-unbound-webhook:{{ .FullCommit }}"
+    image_templates:
+      - "ghcr.io/guillomep/external-dns-unbound-webhook:{{ .FullCommit }}-amd64"
+      - "ghcr.io/guillomep/external-dns-unbound-webhook:{{ .FullCommit }}-arm64"
+
+release:
+  disable: true

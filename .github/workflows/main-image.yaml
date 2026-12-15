@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
@@ -24,18 +26,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Build and push image
-        env:
-          IMAGE: ghcr.io/guillomep/external-dns-unbound-webhook
-          COMMIT: ${{ github.sha }}
+      - name: Prepare local release tag and Buildx
         run: |
+          # GoReleaser requires a tag to publish; this tag is never pushed.
+          tag="v0.0.0-main.$GITHUB_SHA"
+          git -c tag.gpgSign=false tag "$tag"
+          echo "GORELEASER_CURRENT_TAG=$tag" >> "$GITHUB_ENV"
           docker buildx create --use
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build \
-              -ldflags "-X main.Version=$COMMIT -X main.Gitsha=$COMMIT" \
-              -o external-dns-unbound-webhook ./cmd/webhook
-            docker buildx build --platform "linux/$arch" \
-              --tag "$IMAGE:$COMMIT-$arch" --push .
-          done
-          docker buildx imagetools create --tag "$IMAGE:$COMMIT" \
-            "$IMAGE:$COMMIT-amd64" "$IMAGE:$COMMIT-arm64"
+      - name: Publish image with GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: ~> v2
+          args: release --clean --config .goreleaser-main.yaml
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
