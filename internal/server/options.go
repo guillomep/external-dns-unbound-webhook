@@ -20,6 +20,8 @@ type ServerOptions struct {
 	ReadTimeout int `env:"READ_TIMEOUT" default:"60000"`
 	// Write timeout in milliseconds
 	WriteTimeout int `env:"WRITE_TIMEOUT" default:"60000"`
+	// Log level
+	LogLevel string `env:"LOG_LEVEL" default:"warn"`
 }
 
 // GetWebhookAddress returns the webhook address as "host:port".
