@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/codingconcepts/env v0.0.0-20240618133406-5b0845441187
 	github.com/golangci/golangci-lint/v2 v2.16.0
-	github.com/guillomep/go-unbound v0.2.2
+	github.com/guillomep/go-unbound v0.3.0
 	github.com/sirupsen/logrus v1.10.2
 	github.com/stretchr/testify v1.12.1
 	gotest.tools/gotestsum v1.13.0
