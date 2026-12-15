@@ -101,11 +101,11 @@ The following environment variables are available:
 | ----------------------- | ------------------------------------------------- | -------------------------- |
 | UNBOUND_HOST            | Unbound host (with port) to control               | Mandatory                  |
 | UNBOUND_TIMEOUT         | Maximum duration for each Unbound provider operation | Default: `30s` (positive Go duration, e.g. `500ms`, `2m`) |
-| UNBOUND_CA_PEM_PATH     | Server certificate use by Unbound                 | Default: ``                |
+| UNBOUND_CA_PEM_PATH     | CA certificate used to verify the Unbound server | Default: ``                |
 | UNBOUND_CERT_PEM_PATH  | Client certificate used to authenticate to Unbound | Default: ``                |
-| UNBOUND_KEY_PEM_PATH    | Server certificate use to authenticate to Unbound | Default: ``                |
+| UNBOUND_KEY_PEM_PATH    | Client private key used to authenticate to Unbound | Default: ``                |
 | DRY_RUN                 | If set, changes won't be applied                  | Default: `false`           |
-| DEFAULT_TTL             | Default TTL if not specified                      | Default: `7200`            |
+| DEFAULT_TTL             | Default TTL if not specified                      | Default: `300`             |
 | WEBHOOK_HOST            | Webhook hostname or IP address                    | Default: `localhost`       |
 | WEBHOOK_PORT            | Webhook port                                      | Default: `8888`            |
 | HEALTH_HOST             | Liveness and readiness hostname                   | Default: `0.0.0.0`         |
