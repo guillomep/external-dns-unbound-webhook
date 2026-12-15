@@ -84,7 +84,7 @@ extraArgs:
   - "--txt-prefix=reg-%{record_type}-"
 ```
 
-Replace `<UNBOUND_HOST>` with the real value (e.g. `tcp://192.168.1.1:8953`).
+Replace `<UNBOUND_HOST>` with the real value (e.g. `tcp://192.168.1.1:8953`). Provider operations are bounded by `UNBOUND_TIMEOUT` (30 seconds by default); an earlier deadline on the caller context takes precedence.
 
 And then:
 
@@ -100,6 +100,7 @@ The following environment variables are available:
 | Variable                | Description                                       | Notes                      |
 | ----------------------- | ------------------------------------------------- | -------------------------- |
 | UNBOUND_HOST            | Unbound host (with port) to control               | Mandatory                  |
+| UNBOUND_TIMEOUT         | Maximum duration for each Unbound provider operation | Default: `30s` (Go duration, e.g. `500ms`, `2m`) |
 | UNBOUND_CA_PEM_PATH     | Server certificate use by Unbound                 | Default: ``                |
 | UNBOUND_CLIENT_PEM_PATH | Client certificate use to authenticate to Unbound | Default: ``                |
 | UNBOUND_KEY_PEM_PATH    | Server certificate use to authenticate to Unbound | Default: ``                |
