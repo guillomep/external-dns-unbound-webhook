@@ -102,6 +102,20 @@ func TestConfigurationHostRequired(t *testing.T) {
 	}
 }
 
+func TestNewProviderRejectsKeyWithoutCertificate(t *testing.T) {
+	for _, caPath := range []string{"", "./notexist"} {
+		t.Run("ca="+caPath, func(t *testing.T) {
+			p, err := NewProvider(&Configuration{
+				Host:       "testing",
+				CaPemPath:  caPath,
+				KeyPemPath: "./notexist",
+			})
+			assert.Nil(t, p)
+			assert.EqualError(t, err, "UNBOUND_KEY_PEM_PATH requires UNBOUND_CERT_PEM_PATH to be set")
+		})
+	}
+}
+
 func TestNewProvider(t *testing.T) {
 	p, err := NewProvider(&Configuration{CaPemPath: "./notexist", KeyPemPath: "./notexist", CertPemPath: "./notexist"})
 	assert.Nil(t, p)

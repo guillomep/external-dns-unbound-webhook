@@ -56,6 +56,10 @@ type Configuration struct {
 }
 
 func NewProvider(config *Configuration) (*UnboundProvider, error) {
+	if config.KeyPemPath != "" && config.CertPemPath == "" {
+		return nil, fmt.Errorf("UNBOUND_KEY_PEM_PATH requires UNBOUND_CERT_PEM_PATH to be set")
+	}
+
 	timeout := 30 * time.Second
 	if config.Timeout != "" {
 		parsed, err := time.ParseDuration(config.Timeout)
