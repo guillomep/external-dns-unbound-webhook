@@ -7,10 +7,8 @@ on:
     branches:
       - '**'
   push:
-    branches-ignore:
-      - 'dependabot/**'
-    tags-ignore:
-      - '**'
+    branches:
+      - main
 
 jobs:
   build:
