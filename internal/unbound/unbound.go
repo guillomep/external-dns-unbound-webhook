@@ -95,6 +95,8 @@ func (p *UnboundProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, er
 		return nil, fmt.Errorf("retrieve local records: %w", withContextError(ctx, err))
 	}
 
+	log.Infof("Read %d records from Unbound", len(records))
+	log.Debugf("Unbound records: %+v", records)
 	for _, r := range records {
 		if provider.SupportedRecordType(r.Type) {
 			if !p.domainFilter.Match(r.Name) {
@@ -123,15 +125,16 @@ func (p *UnboundProvider) operationContext(ctx context.Context) (context.Context
 	return context.WithTimeout(ctx, timeout)
 }
 
-func (p *UnboundProvider) submitChanges(ctx context.Context, changes []*UnboundChange) error {
+func (p *UnboundProvider) submitChanges(ctx context.Context, changes []*UnboundChange) (int, error) {
 	if len(changes) == 0 {
 		log.Infof("All records are already up to date")
-		return nil
+		return 0, nil
 	}
 
+	written := 0
 	for _, change := range changes {
 		if err := ctx.Err(); err != nil {
-			return err
+			return written, err
 		}
 		log.WithFields(log.Fields{
 			"record": change.RR.Name,
@@ -147,16 +150,19 @@ func (p *UnboundProvider) submitChanges(ctx context.Context, changes []*UnboundC
 		switch change.Action {
 		case actionCreate:
 			if err := p.client.AddLocalDataContext(ctx, *change.RR); err != nil {
-				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, withContextError(ctx, err))
+				return written, fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, withContextError(ctx, err))
 			}
 		case actionRemove:
 			if err := p.client.RemoveLocalDataContext(ctx, *change.RR); err != nil {
-				return fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, withContextError(ctx, err))
+				return written, fmt.Errorf("%s record %s (%s): %w", change.Action, change.RR.Name, change.RR.Type, withContextError(ctx, err))
 			}
+		}
+		if !p.dryRun {
+			written++
 		}
 	}
 
-	return nil
+	return written, nil
 }
 
 func (p *UnboundProvider) newUnboundChange(action string, endpoints []*endpoint.Endpoint) []*UnboundChange {
@@ -197,7 +203,14 @@ func (p *UnboundProvider) ApplyChanges(ctx context.Context, changes *plan.Change
 	combinedChanges = append(combinedChanges, p.newUnboundChange(actionCreate, changes.UpdateNew)...)
 	combinedChanges = append(combinedChanges, p.newUnboundChange(actionRemove, changes.Delete)...)
 
-	return p.submitChanges(ctx, combinedChanges)
+	written, err := p.submitChanges(ctx, combinedChanges)
+	if !p.dryRun {
+		log.Infof("Wrote %d records to Unbound", written)
+	}
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 func (p *UnboundProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoint.Endpoint, error) {

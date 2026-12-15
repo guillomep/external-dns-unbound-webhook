@@ -22,11 +22,24 @@ func loop(status *server.HealthStatus) {
 	status.SetReady(false)
 }
 
+func configureLogLevel(level string) error {
+	parsed, err := log.ParseLevel(level)
+	if err != nil {
+		return err
+	}
+	log.SetLevel(parsed)
+	return nil
+}
+
 func main() {
 	// Read server options
 	serverOptions := &server.ServerOptions{}
 	if err := env.Set(serverOptions); err != nil {
 		log.Fatal(err)
+	}
+
+	if err := configureLogLevel(serverOptions.LogLevel); err != nil {
+		log.Fatalf("Invalid LOG_LEVEL %q: %v", serverOptions.LogLevel, err)
 	}
 
 	// Start health server

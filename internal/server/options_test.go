@@ -25,6 +25,16 @@ func TestDefault(t *testing.T) {
 	assert.Equal(t, 60000*time.Millisecond, options.GetReadTimeout())
 	assert.Equal(t, 60000, options.WriteTimeout, 60000)
 	assert.Equal(t, 60000*time.Millisecond, options.GetWriteTimeout())
+	assert.Equal(t, "warn", options.LogLevel)
+}
+
+func TestLogLevelEnvironment(t *testing.T) {
+	t.Setenv("LOG_LEVEL", "info")
+	options := &ServerOptions{}
+	if err := env.Set(options); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "info", options.LogLevel)
 }
 
 func TestSetting(t *testing.T) {

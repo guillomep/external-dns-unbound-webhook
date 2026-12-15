@@ -112,6 +112,7 @@ The following environment variables are available:
 | HEALTH_PORT             | Liveness and readiness port                       | Default: `8080`            |
 | READ_TIMEOUT            | Servers' read timeout in ms                       | Default: `60000`           |
 | WRITE_TIMEOUT           | Servers' write timeout in ms                      | Default: `60000`           |
+| LOG_LEVEL               | Log verbosity (`panic`, `fatal`, `error`, `warn`, `info`, `debug`, `trace`) | Default: `warn` |
 
 Additional environment variables for domain filtering:
 
@@ -132,6 +133,8 @@ build the filter:
 
  - DOMAIN_FILTER
  - EXCLUDE_DOMAIN_FILTER
+
+At `info` level, the webhook logs the number of Unbound records read and written. At `debug` level, it also logs the records returned by Unbound.
 
 ## Tweaking the configuration
 

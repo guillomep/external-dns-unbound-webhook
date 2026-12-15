@@ -1,6 +1,7 @@
 package unbound
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/codingconcepts/env"
 	unboundlib "github.com/guillomep/go-unbound"
+	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/plan"
@@ -20,6 +22,7 @@ type mockClient struct {
 	records  []unboundlib.RR
 	readErr  error
 	writeErr error
+	failOn   string
 	block    bool
 	started  chan struct{}
 	calls    []string
@@ -42,6 +45,9 @@ func (m *mockClient) AddLocalData(rr unboundlib.RR) error {
 func (m *mockClient) AddLocalDataContext(ctx context.Context, rr unboundlib.RR) error {
 	m.calls = append(m.calls, "add:"+rr.Name)
 	m.contexts = append(m.contexts, ctx)
+	if m.failOn == rr.Name {
+		return errors.New("write failed")
+	}
 	if m.block {
 		close(m.started)
 		<-ctx.Done()
@@ -107,6 +113,50 @@ func TestNewProvider(t *testing.T) {
 	assert.NotNil(t, p.client)
 	assert.True(t, p.dryRun)
 	assert.NotNil(t, p.domainFilter)
+}
+
+func TestRecordsLogging(t *testing.T) {
+	tests := []struct {
+		name       string
+		level      log.Level
+		wantCount  bool
+		wantRecord bool
+	}{
+		{name: "info", level: log.InfoLevel, wantCount: true},
+		{name: "debug", level: log.DebugLevel, wantCount: true, wantRecord: true},
+		{name: "warn", level: log.WarnLevel},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			logger := log.StandardLogger()
+			originalOutput, originalLevel := logger.Out, logger.Level
+			logger.SetOutput(&output)
+			logger.SetLevel(tt.level)
+			t.Cleanup(func() {
+				logger.SetOutput(originalOutput)
+				logger.SetLevel(originalLevel)
+			})
+
+			p := &UnboundProvider{
+				client:       &mockClient{records: []unboundlib.RR{{Name: "logging.test", TTL: 300, Type: "A", Value: "192.0.2.1"}}},
+				domainFilter: endpoint.NewDomainFilter(nil),
+			}
+			_, err := p.Records(context.Background())
+			assert.NoError(t, err)
+			if tt.wantCount {
+				assert.Contains(t, output.String(), "Read 1 records from Unbound")
+			} else {
+				assert.NotContains(t, output.String(), "Read 1 records from Unbound")
+			}
+			if tt.wantRecord {
+				assert.Contains(t, output.String(), "192.0.2.1")
+			} else {
+				assert.NotContains(t, output.String(), "192.0.2.1")
+			}
+		})
+	}
 }
 
 func TestRecords(t *testing.T) {
@@ -457,6 +507,49 @@ func TestApplyChange(t *testing.T) {
 	}
 }
 
+func TestApplyChangesPartialWriteFailure(t *testing.T) {
+	var output bytes.Buffer
+	originalOutput := log.StandardLogger().Out
+	originalLevel := log.GetLevel()
+	log.SetOutput(&output)
+	log.SetLevel(log.InfoLevel)
+	t.Cleanup(func() {
+		log.SetOutput(originalOutput)
+		log.SetLevel(originalLevel)
+	})
+
+	m := mockClient{failOn: "b.test.lan"}
+	p := &UnboundProvider{client: &m}
+	changes := plan.Changes{Create: []*endpoint.Endpoint{
+		endpoint.NewEndpointWithTTL("a.test.lan", "A", endpoint.TTL(300), "192.0.2.1"),
+		endpoint.NewEndpointWithTTL("b.test.lan", "A", endpoint.TTL(300), "192.0.2.2"),
+	}}
+	assert.Error(t, p.ApplyChanges(context.Background(), &changes))
+	assert.Contains(t, output.String(), "Wrote 1 records to Unbound")
+	assert.NotContains(t, output.String(), "Wrote 2 records to Unbound")
+	assert.Equal(t, []string{"add:a.test.lan", "add:b.test.lan"}, m.calls)
+}
+
+func TestApplyChangesSuccessfulWriteCount(t *testing.T) {
+	var output bytes.Buffer
+	logger := log.StandardLogger()
+	originalOutput, originalLevel := logger.Out, logger.Level
+	logger.SetOutput(&output)
+	logger.SetLevel(log.InfoLevel)
+	t.Cleanup(func() {
+		logger.SetOutput(originalOutput)
+		logger.SetLevel(originalLevel)
+	})
+
+	p := &UnboundProvider{client: &mockClient{}}
+	changes := &plan.Changes{Create: []*endpoint.Endpoint{
+		endpoint.NewEndpoint("first.test", "A", "192.0.2.1"),
+		endpoint.NewEndpoint("second.test", "A", "192.0.2.2"),
+	}}
+	assert.NoError(t, p.ApplyChanges(context.Background(), changes))
+	assert.Contains(t, output.String(), "Wrote 2 records to Unbound")
+}
+
 func TestApplyChangesDryRun(t *testing.T) {
 	expected := []unboundlib.RR{
 		{Name: "test.lan", TTL: 300, Type: "A", Value: "192.168.1.1"},
@@ -484,9 +577,20 @@ func TestApplyChangesDryRun(t *testing.T) {
 		},
 	}
 
+	var output bytes.Buffer
+	logger := log.StandardLogger()
+	originalOutput, originalLevel := logger.Out, logger.Level
+	logger.SetOutput(&output)
+	logger.SetLevel(log.InfoLevel)
+	t.Cleanup(func() {
+		logger.SetOutput(originalOutput)
+		logger.SetLevel(originalLevel)
+	})
+
 	err := p.ApplyChanges(context.TODO(), &changes)
 	assert.Nil(t, err)
 	assert.Equal(t, expected, m.records)
+	assert.NotContains(t, output.String(), "Wrote ")
 }
 
 func TestAdjustEndpoints(t *testing.T) {
