@@ -112,7 +112,7 @@ The following environment variables are available:
 | HEALTH_PORT             | Liveness and readiness port                       | Default: `8080`            |
 | READ_TIMEOUT            | Servers' read timeout in ms                       | Default: `60000`           |
 | WRITE_TIMEOUT           | Servers' write timeout in ms                      | Default: `60000`           |
-| LOG_LEVEL               | Log verbosity (`panic`, `fatal`, `error`, `warn`, `info`, `debug`, `trace`) | Default: `warn` |
+| LOG_LEVEL               | Log verbosity (`panic`, `fatal`, `error`, `warn`, `info`, `debug`, `trace`) | Default: `info` |
 
 Additional environment variables for domain filtering:
 
